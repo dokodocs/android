@@ -11,3 +11,8 @@ app/build/
 .externalNativeBuild
 .cxx
 local.properties
+key.properties
+*.jks
+*.keystore
+play-service-account.json
+*-service-account*.json
