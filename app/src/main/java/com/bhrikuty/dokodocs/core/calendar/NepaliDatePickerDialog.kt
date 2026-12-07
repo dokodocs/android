@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bhrikuty.dokodocs.core.l10n.LocalAppStrings
 import com.bhrikuty.dokodocs.theme.PrimaryLight
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -60,6 +61,7 @@ fun DualCalendarPickerDialog(
     onDismissRequest: () -> Unit
 ) {
     var isBsMode by remember { mutableStateOf(defaultToBs) }
+    val strings = LocalAppStrings.current
 
     // BS State
     val initialNepaliDate = remember { NepaliDate.fromDate(initialDate) }
@@ -81,7 +83,10 @@ fun DualCalendarPickerDialog(
         NepaliDate(selectedBsYear, selectedBsMonth, validDay).toGregorianDate()
     } else {
         Calendar.getInstance().apply {
-            set(selectedAdYear, selectedAdMonth, selectedAdDay.coerceIn(1, 31), 12, 0, 0)
+            set(selectedAdYear, selectedAdMonth, 1, 12, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+            val maxDays = getActualMaximum(Calendar.DAY_OF_MONTH)
+            set(Calendar.DAY_OF_MONTH, selectedAdDay.coerceIn(1, maxDays))
         }.time
     }
 
@@ -100,20 +105,33 @@ fun DualCalendarPickerDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (isBsMode) "नेपाली पात्रो (BS)" else "Gregorian (AD)",
+                        text = if (isBsMode) strings.nepaliCalendarBs else strings.gregorianCalendarAd,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
                     )
 
                     OutlinedButton(
-                        onClick = { isBsMode = !isBsMode },
+                        onClick = {
+                            if (isBsMode) {
+                                val syncCal = Calendar.getInstance().apply { time = currentSelectedDate }
+                                selectedAdYear = syncCal.get(Calendar.YEAR)
+                                selectedAdMonth = syncCal.get(Calendar.MONTH)
+                                selectedAdDay = syncCal.get(Calendar.DAY_OF_MONTH)
+                            } else {
+                                val syncBs = NepaliDate.fromDate(currentSelectedDate)
+                                selectedBsYear = syncBs.year
+                                selectedBsMonth = syncBs.month
+                                selectedBsDay = syncBs.day
+                            }
+                            isBsMode = !isBsMode
+                        },
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.height(34.dp)
                     ) {
                         Icon(Icons.Default.SwapHoriz, null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(if (isBsMode) "Switch to AD" else "Switch to BS", fontSize = 11.sp)
+                        Text(if (isBsMode) strings.switchToAd else strings.switchToBs, fontSize = 11.sp)
                     }
                 }
 
@@ -241,15 +259,19 @@ fun DualCalendarPickerDialog(
 
                     // Days Grid for BS Month
                     val daysInBsMonth = NepaliDate.getDaysInMonth(selectedBsYear, selectedBsMonth)
+                    val bsStartOffset = NepaliDate.getFirstWeekdayOffset(selectedBsYear, selectedBsMonth)
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(7),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(210.dp)
+                            .height(246.dp)
                     ) {
+                        items(bsStartOffset) {
+                            Spacer(modifier = Modifier.padding(3.dp).size(34.dp))
+                        }
                         items(daysInBsMonth) { index ->
                             val dayNumber = index + 1
-                            val isSelected = selectedBsDay == dayNumber
+                            val isSelected = selectedBsDay.coerceIn(1, daysInBsMonth) == dayNumber
                             Box(
                                 modifier = Modifier
                                     .padding(3.dp)
@@ -329,17 +351,24 @@ fun DualCalendarPickerDialog(
 
                     Spacer(modifier = Modifier.height(6.dp))
 
-                    val cal = Calendar.getInstance().apply { set(selectedAdYear, selectedAdMonth, 1) }
+                    val cal = Calendar.getInstance().apply {
+                        set(selectedAdYear, selectedAdMonth, 1, 12, 0, 0)
+                        set(Calendar.MILLISECOND, 0)
+                    }
                     val maxAdDays = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+                    val adStartOffset = NepaliDate.getAdFirstWeekdayOffset(selectedAdYear, selectedAdMonth)
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(7),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(210.dp)
+                            .height(246.dp)
                     ) {
+                        items(adStartOffset) {
+                            Spacer(modifier = Modifier.padding(3.dp).size(34.dp))
+                        }
                         items(maxAdDays) { index ->
                             val dayNum = index + 1
-                            val isSelected = selectedAdDay == dayNum
+                            val isSelected = selectedAdDay.coerceIn(1, maxAdDays) == dayNum
                             Box(
                                 modifier = Modifier
                                     .padding(3.dp)
@@ -370,12 +399,12 @@ fun DualCalendarPickerDialog(
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = PrimaryLight)
             ) {
-                Text("Select Date", fontWeight = FontWeight.Bold, color = Color.White)
+                Text(strings.selectDate, fontWeight = FontWeight.Bold, color = Color.White)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismissRequest) {
-                Text("Cancel")
+                Text(strings.cancel)
             }
         }
     )

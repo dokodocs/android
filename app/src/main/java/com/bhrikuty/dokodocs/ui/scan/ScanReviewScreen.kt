@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -73,6 +74,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bhrikuty.dokodocs.core.image.ImageProcessor
+import com.bhrikuty.dokodocs.core.l10n.LocalAppStrings
 import com.bhrikuty.dokodocs.core.pdf.PageSizeFormat
 import com.bhrikuty.dokodocs.core.redact.RedactionProcessor
 import com.bhrikuty.dokodocs.core.redact.RedactionRect
@@ -101,6 +103,8 @@ fun ScanReviewScreen(
     onDocumentSaved: (Long) -> Unit
 ) {
     val scannedPages by viewModel.scannedPages.collectAsState()
+    val savedPageIndex by viewModel.currentReviewPageIndex.collectAsState()
+    val strings = LocalAppStrings.current
     val coroutineScope = rememberCoroutineScope()
 
     if (scannedPages.isEmpty()) {
@@ -110,33 +114,25 @@ fun ScanReviewScreen(
         return
     }
 
-    val pagerState = rememberPagerState(pageCount = { scannedPages.size })
-    val currentPageIndex = pagerState.currentPage.coerceIn(0, scannedPages.size - 1)
+    val pagerState = rememberPagerState(
+        initialPage = savedPageIndex.coerceIn(0, scannedPages.lastIndex),
+        pageCount = { scannedPages.size }
+    )
+    val currentPageIndex = pagerState.currentPage.coerceIn(0, scannedPages.lastIndex)
     val currentPage = scannedPages[currentPageIndex]
 
-    // Rendered preview cache for current page
-    var previewBitmap by remember(currentPageIndex, currentPage.filter, currentPage.quad, currentPage.redactions.size) {
-        mutableStateOf<Bitmap?>(null)
+    LaunchedEffect(pagerState.currentPage) {
+        viewModel.setCurrentReviewPageIndex(pagerState.currentPage)
+    }
+
+    LaunchedEffect(savedPageIndex, scannedPages.size) {
+        val target = savedPageIndex.coerceIn(0, scannedPages.lastIndex)
+        if (pagerState.currentPage != target) {
+            pagerState.scrollToPage(target)
+        }
     }
 
     var isRedactionMode by remember { mutableStateOf(false) }
-
-    LaunchedEffect(currentPageIndex, currentPage.filter, currentPage.quad, currentPage.redactions.size) {
-        withContext(Dispatchers.Default) {
-            val warped = if (currentPage.quad != null) {
-                ImageProcessor.warpPerspective(currentPage.bitmap, currentPage.quad!!)
-            } else {
-                currentPage.bitmap
-            }
-            val filtered = ImageProcessor.applyFilter(warped, currentPage.filter)
-            val redacted = if (currentPage.redactions.isNotEmpty()) {
-                RedactionProcessor.applyRedactions(filtered, currentPage.redactions)
-            } else {
-                filtered
-            }
-            previewBitmap = redacted
-        }
-    }
 
     val filters = listOf(
         FilterOption("magic_color", "✨ Magic Color (Auto)"),
@@ -320,40 +316,70 @@ fun ScanReviewScreen(
                 }
             }
 
-            // Preview View
-            Box(
+            // Swipeable Multi-Page Pager Preview
+            HorizontalPager(
+                state = pagerState,
+                userScrollEnabled = !isRedactionMode,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                if (previewBitmap != null) {
-                    Image(
-                        bitmap = previewBitmap!!.asImageBitmap(),
-                        contentDescription = "Preview",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(12.dp))
-                            .pointerInput(isRedactionMode) {
-                                if (isRedactionMode) {
-                                    detectTapGestures { offset ->
-                                        val normX = (offset.x / size.width).coerceIn(0.1f, 0.9f)
-                                        val normY = (offset.y / size.height).coerceIn(0.1f, 0.9f)
-                                        val rect = android.graphics.RectF(
-                                            normX - 0.15f,
-                                            normY - 0.05f,
-                                            normX + 0.15f,
-                                            normY + 0.05f
-                                        )
-                                        viewModel.addRedaction(currentPageIndex, RedactionRect(rect))
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+            ) { pageIdx ->
+                val pageItem = scannedPages.getOrNull(pageIdx)
+                var pagePreview by remember(pageIdx, pageItem?.filter, pageItem?.quad, pageItem?.redactions?.size) {
+                    mutableStateOf<Bitmap?>(null)
+                }
+
+                LaunchedEffect(pageIdx, pageItem?.filter, pageItem?.quad, pageItem?.redactions?.size) {
+                    if (pageItem != null) {
+                        withContext(Dispatchers.Default) {
+                            val warped = if (pageItem.quad != null) {
+                                ImageProcessor.warpPerspective(pageItem.bitmap, pageItem.quad!!)
+                            } else {
+                                pageItem.bitmap
+                            }
+                            val filtered = ImageProcessor.applyFilter(warped, pageItem.filter)
+                            val redacted = if (pageItem.redactions.isNotEmpty()) {
+                                RedactionProcessor.applyRedactions(filtered, pageItem.redactions)
+                            } else {
+                                filtered
+                            }
+                            pagePreview = redacted
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (pagePreview != null) {
+                        Image(
+                            bitmap = pagePreview!!.asImageBitmap(),
+                            contentDescription = "Preview page ${pageIdx + 1}",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(12.dp))
+                                .pointerInput(isRedactionMode, pageIdx) {
+                                    if (isRedactionMode) {
+                                        detectTapGestures { offset ->
+                                            val normX = (offset.x / size.width).coerceIn(0.1f, 0.9f)
+                                            val normY = (offset.y / size.height).coerceIn(0.1f, 0.9f)
+                                            val rect = android.graphics.RectF(
+                                                normX - 0.15f,
+                                                normY - 0.05f,
+                                                normX + 0.15f,
+                                                normY + 0.05f
+                                            )
+                                            viewModel.addRedaction(pageIdx, RedactionRect(rect))
+                                        }
                                     }
                                 }
-                            }
-                    )
-                } else {
-                    CircularProgressIndicator(color = PrimaryLight)
+                        )
+                    } else {
+                        CircularProgressIndicator(color = PrimaryLight)
+                    }
                 }
             }
 
@@ -363,7 +389,8 @@ fun ScanReviewScreen(
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surface)
                     .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-                    .padding(vertical = 12.dp),
+                    .navigationBarsPadding()
+                    .padding(vertical = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 // Multi-Page Thumbnails Navigation Strip (When multiple pages exist)
@@ -379,7 +406,7 @@ fun ScanReviewScreen(
                             val isSelected = currentPageIndex == index
                             Box(
                                 modifier = Modifier
-                                    .size(width = 44.dp, height = 58.dp)
+                                    .size(width = 48.dp, height = 62.dp)
                                     .clip(RoundedCornerShape(6.dp))
                                     .border(
                                         width = if (isSelected) 2.5.dp else 0.5.dp,
@@ -387,6 +414,7 @@ fun ScanReviewScreen(
                                         shape = RoundedCornerShape(6.dp)
                                     )
                                     .clickable {
+                                        viewModel.setCurrentReviewPageIndex(index)
                                         coroutineScope.launch {
                                             pagerState.animateScrollToPage(index)
                                         }
@@ -418,58 +446,74 @@ fun ScanReviewScreen(
                     }
                 }
 
-                // Action Buttons Row (Crop, Retake, Redact, Delete, Add Page)
+                // Action Buttons Row (Crop, Redact, Add Page, Delete) with clear labels
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 2.dp),
+                        .padding(horizontal = 16.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.SpaceAround
                 ) {
-                    IconButton(
-                        onClick = { onNavigateToCrop(currentPageIndex) },
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                    ) {
-                        Icon(Icons.Default.Crop, contentDescription = "Crop", tint = MaterialTheme.colorScheme.primary)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        IconButton(
+                            onClick = { onNavigateToCrop(currentPageIndex) },
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                        ) {
+                            Icon(Icons.Default.Crop, contentDescription = strings.cropAction, tint = MaterialTheme.colorScheme.primary)
+                        }
+                        Text(strings.cropAction, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
 
                     // Redact Privacy Masking Toggle
-                    IconButton(
-                        onClick = { isRedactionMode = !isRedactionMode },
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .background(if (isRedactionMode) ApplePurple else MaterialTheme.colorScheme.surfaceVariant)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.VisibilityOff,
-                            contentDescription = "Redact",
-                            tint = if (isRedactionMode) Color.White else MaterialTheme.colorScheme.primary
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        IconButton(
+                            onClick = { isRedactionMode = !isRedactionMode },
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(if (isRedactionMode) ApplePurple else MaterialTheme.colorScheme.surfaceVariant)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.VisibilityOff,
+                                contentDescription = "Redact",
+                                tint = if (isRedactionMode) Color.White else MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Text(
+                            if (strings.languageCode == "ne") "छोप्नुहोस्" else "Mask",
+                            fontSize = 10.sp,
+                            color = if (isRedactionMode) ApplePurple else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
 
-                    IconButton(
-                        onClick = onNavigateToCamera,
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = "Add Page", tint = MaterialTheme.colorScheme.primary)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        IconButton(
+                            onClick = onNavigateToCamera,
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = strings.addPageAction, tint = MaterialTheme.colorScheme.primary)
+                        }
+                        Text(strings.addPageAction, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
 
-                    IconButton(
-                        onClick = {
-                            viewModel.removePage(currentPageIndex)
-                        },
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                    ) {
-                        Icon(Icons.Default.Delete, contentDescription = "Delete Page", tint = MaterialTheme.colorScheme.error)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        IconButton(
+                            onClick = {
+                                viewModel.removePage(currentPageIndex)
+                            },
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = strings.deletePageAction, tint = MaterialTheme.colorScheme.error)
+                        }
+                        Text(strings.deletePageAction, fontSize = 10.sp, color = MaterialTheme.colorScheme.error)
                     }
                 }
 

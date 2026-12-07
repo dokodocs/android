@@ -56,6 +56,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bhrikuty.dokodocs.BuildConfig
+import com.bhrikuty.dokodocs.core.l10n.LocalAppStrings
 import com.bhrikuty.dokodocs.theme.AppleBlue
 import com.bhrikuty.dokodocs.theme.AppleGreen
 import com.bhrikuty.dokodocs.theme.AppleIndigo
@@ -72,13 +74,14 @@ fun SettingsScreen(
 ) {
     val settings by viewModel.settings.collectAsState()
     val coroutineScope = rememberCoroutineScope()
+    val strings = LocalAppStrings.current
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Text(
-                        text = "Settings",
+                        text = strings.settingsTitle,
                         style = MaterialTheme.typography.headlineMedium.copy(fontSize = 28.sp),
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onBackground
@@ -102,7 +105,7 @@ fun SettingsScreen(
             // Section 1: Calendar System (Apple Inset Grouped Card)
             item {
                 Text(
-                    text = "CALENDAR SYSTEM (नेपाली पात्रो)",
+                    text = strings.calendarSystemTitle.uppercase(),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.outline,
@@ -123,12 +126,12 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Bikram Sambat (वि.सं.)",
+                                text = strings.calendarBsLabel,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Medium
                             )
                             Text(
-                                text = "Nepali Calendar (e.g. २० असोज २०८३)",
+                                text = "२० असोज २०८३",
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.outline
                             )
@@ -160,12 +163,12 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Gregorian (AD)",
+                                text = strings.calendarAdLabel,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Medium
                             )
                             Text(
-                                text = "Standard International (e.g. 3 Oct 2026)",
+                                text = "3 Oct 2026",
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.outline
                             )
@@ -182,7 +185,7 @@ fun SettingsScreen(
             // Section 2: Preferences (Theme & Language)
             item {
                 Text(
-                    text = "PREFERENCES",
+                    text = strings.languageTitle.uppercase(),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.outline,
@@ -199,7 +202,7 @@ fun SettingsScreen(
                         AppleIconBadge(icon = Icons.Default.Language, backgroundColor = ApplePurple)
                         Spacer(modifier = Modifier.width(14.dp))
                         Text(
-                            text = "Language",
+                            text = strings.languageTitle,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier.weight(1f)
@@ -241,13 +244,17 @@ fun SettingsScreen(
                         AppleIconBadge(icon = Icons.Default.DarkMode, backgroundColor = AppleIndigo)
                         Spacer(modifier = Modifier.width(14.dp))
                         Text(
-                            text = "Appearance",
+                            text = strings.themeTitle,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier.weight(1f)
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            listOf("system" to "Auto", "light" to "Light", "dark" to "Dark").forEach { (code, label) ->
+                            listOf(
+                                "system" to strings.themeSystem,
+                                "light" to strings.themeLight,
+                                "dark" to strings.themeDark
+                            ).forEach { (code, label) ->
                                 val isSelected = settings.theme == code
                                 Box(
                                     modifier = Modifier
@@ -272,7 +279,7 @@ fun SettingsScreen(
             // Section 3: Privacy & Security
             item {
                 Text(
-                    text = "PRIVACY & SECURITY",
+                    text = if (strings.languageCode == "ne") "गोपनीयता र सुरक्षा" else "PRIVACY & SECURITY",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.outline,
@@ -289,12 +296,12 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "100% On-Device Local Vault",
+                                text = if (strings.languageCode == "ne") "१००% यन्त्रमै सुरक्षित भण्डारण" else "100% On-Device Local Vault",
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Medium
                             )
                             Text(
-                                text = "No telemetry, no tracking, zero cloud leaks.",
+                                text = if (strings.languageCode == "ne") "कुनै ट्र्याकिङ छैन, पूर्ण अफलाइन।" else "No telemetry, no tracking, zero cloud leaks.",
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.outline
                             )
@@ -306,7 +313,7 @@ fun SettingsScreen(
             // Section 4: About
             item {
                 Text(
-                    text = "ABOUT",
+                    text = strings.aboutTitle.uppercase(),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.outline,
@@ -335,20 +342,20 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "DokoDocs Pro",
+                                text = strings.appTitle,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Version 1.0.0 • Product of Bhrikuty (भृकुटी)",
+                                text = "${strings.versionLabel} ${BuildConfig.VERSION_NAME} • ${strings.appTagline}",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = PrimaryLight
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "Smart Scanner • CamScanner Dewarp • Local-First",
+                                text = strings.madeWithPride,
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.outline
                             )

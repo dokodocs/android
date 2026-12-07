@@ -14,16 +14,20 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.Button
@@ -37,8 +41,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -63,6 +69,7 @@ import com.bhrikuty.dokodocs.core.image.DetectionConfidence
 import com.bhrikuty.dokodocs.core.image.DocumentQuad
 import com.bhrikuty.dokodocs.core.image.PaperStandard
 import com.bhrikuty.dokodocs.core.image.Point2D
+import com.bhrikuty.dokodocs.core.l10n.LocalAppStrings
 import com.bhrikuty.dokodocs.theme.PrimaryLight
 import com.bhrikuty.dokodocs.viewmodel.ScanViewModel
 import kotlin.math.hypot
@@ -75,23 +82,39 @@ fun CropEditorScreen(
     onNavigateBack: () -> Unit,
     onNavigateToReview: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
     val scannedPages by viewModel.scannedPages.collectAsState()
-    val pageItem = scannedPages.getOrNull(pageIndex)
+    var activePageIndex by remember(pageIndex) {
+        mutableIntStateOf(pageIndex.coerceIn(0, (scannedPages.size - 1).coerceAtLeast(0)))
+    }
+    val pageItem = scannedPages.getOrNull(activePageIndex)
 
     if (pageItem == null) {
-        onNavigateToReview()
+        LaunchedEffect(Unit) {
+            onNavigateToReview()
+        }
         return
     }
 
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
-    var quad by remember {
+    var quad by remember(activePageIndex) {
         mutableStateOf(
-            pageItem.quad ?: DocumentQuad.defaultFromSize(pageItem.bitmap.width.toFloat(), pageItem.bitmap.height.toFloat())
+            pageItem.quad ?: DocumentQuad.defaultFromSize(
+                pageItem.bitmap.width.toFloat(),
+                pageItem.bitmap.height.toFloat()
+            )
         )
     }
 
-    var activeCorner by remember { mutableStateOf<Int?>(null) } // 0: TL, 1: TR, 2: BR, 3: BL
-    var dragTouchPoint by remember { mutableStateOf(Offset.Zero) }
+    // If background detection finishes before the user touches handles, sync quad unless manual
+    LaunchedEffect(activePageIndex, pageItem.quad) {
+        if (!pageItem.hasManualQuad && pageItem.quad != null && quad.confidence != DetectionConfidence.MANUAL) {
+            quad = pageItem.quad!!
+        }
+    }
+
+    var activeCorner by remember(activePageIndex) { mutableStateOf<Int?>(null) } // 0: TL, 1: TR, 2: BR, 3: BL
+    var dragTouchPoint by remember(activePageIndex) { mutableStateOf(Offset.Zero) }
 
     val detectedPaper = remember(quad) { quad.detectPaperStandard() }
 
@@ -110,7 +133,8 @@ fun CropEditorScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 36.dp, start = 16.dp, end = 16.dp)
+                .statusBarsPadding()
+                .padding(top = 8.dp, start = 16.dp, end = 16.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -124,14 +148,18 @@ fun CropEditorScreen(
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.2f))
                 ) {
-                    Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = Color.White)
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
                 }
 
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = "Smart Geometry & Dewarp",
+                        text = if (scannedPages.size > 1) {
+                            "${strings.cropEditorTitle} (${activePageIndex + 1}/${scannedPages.size})"
+                        } else {
+                            strings.cropEditorTitle
+                        },
                         color = Color.White,
-                        fontSize = 16.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
@@ -145,7 +173,10 @@ fun CropEditorScreen(
                 // Reset to Full
                 IconButton(
                     onClick = {
-                        quad = DocumentQuad.defaultFromSize(pageItem.bitmap.width.toFloat(), pageItem.bitmap.height.toFloat())
+                        quad = DocumentQuad.defaultFromSize(
+                            pageItem.bitmap.width.toFloat(),
+                            pageItem.bitmap.height.toFloat()
+                        )
                     },
                     modifier = Modifier
                         .size(40.dp)
@@ -171,7 +202,7 @@ fun CropEditorScreen(
                     },
                     label = {
                         Text(
-                            text = if (quad.isCurvedMesh) "Mesh Dewarp ON" else "Dewarp Curved",
+                            text = strings.meshDewarp,
                             fontSize = 11.sp
                         )
                     },
@@ -195,12 +226,11 @@ fun CropEditorScreen(
                 FilterChip(
                     selected = false,
                     onClick = {
-                        // Reconstruct corner closest to bottom-right or active
                         val targetCorner = activeCorner ?: 2
                         quad = quad.inferMissingCorner(targetCorner)
                     },
                     label = {
-                        Text("Fix Folded Corner", fontSize = 11.sp)
+                        Text(strings.fixFoldedCorner, fontSize = 11.sp)
                     },
                     leadingIcon = {
                         Icon(
@@ -249,7 +279,7 @@ fun CropEditorScreen(
                 Canvas(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(Unit) {
+                        .pointerInput(activePageIndex, scale, offsetX, offsetY) {
                             detectDragGestures(
                                 onDragStart = { offset ->
                                     val pts = listOf(
@@ -359,34 +389,112 @@ fun CropEditorScreen(
         }
 
         // Bottom Action Bar
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
-                .background(Color.Black.copy(alpha = 0.85f))
-                .padding(horizontal = 24.dp, vertical = 20.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .background(Color.Black.copy(alpha = 0.88f))
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Button(
-                onClick = {
-                    viewModel.updatePageQuad(pageIndex, quad)
-                    onNavigateToReview()
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = PrimaryLight)
+            if (scannedPages.size > 1) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        enabled = activePageIndex > 0,
+                        onClick = {
+                            viewModel.updatePageQuad(activePageIndex, quad)
+                            activePageIndex -= 1
+                        },
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Default.ChevronLeft, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Text(strings.prevPage, color = Color.White, fontSize = 12.sp)
+                    }
+
+                    Text(
+                        text = "${activePageIndex + 1} / ${scannedPages.size}",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+
+                    OutlinedButton(
+                        enabled = activePageIndex < scannedPages.lastIndex,
+                        onClick = {
+                            viewModel.updatePageQuad(activePageIndex, quad)
+                            activePageIndex += 1
+                        },
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(strings.nextPage, color = Color.White, fontSize = 12.sp)
+                        Icon(Icons.Default.ChevronRight, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Default.Check, contentDescription = null, tint = Color.White)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = if (quad.isCurvedMesh) "Apply Mesh Dewarp" else "Apply Perspective Crop",
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp
-                )
+                if (activePageIndex < scannedPages.lastIndex) {
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.updatePageQuad(activePageIndex, quad)
+                            viewModel.setCurrentReviewPageIndex(activePageIndex)
+                            onNavigateToReview()
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Text(strings.applyAllAndReview, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+
+                    Button(
+                        onClick = {
+                            viewModel.updatePageQuad(activePageIndex, quad)
+                            activePageIndex += 1
+                        },
+                        modifier = Modifier
+                            .weight(1.3f)
+                            .height(50.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryLight)
+                    ) {
+                        Icon(Icons.Default.Check, contentDescription = null, tint = Color.White)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(strings.applyAndNext, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            viewModel.updatePageQuad(activePageIndex, quad)
+                            viewModel.setCurrentReviewPageIndex(activePageIndex)
+                            onNavigateToReview()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryLight)
+                    ) {
+                        Icon(Icons.Default.Check, contentDescription = null, tint = Color.White)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (quad.isCurvedMesh) strings.meshDewarp else strings.applyPerspectiveCrop,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp
+                        )
+                    }
+                }
             }
         }
     }

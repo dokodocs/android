@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Share
@@ -49,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bhrikuty.dokodocs.core.calendar.DateFormatter
+import com.bhrikuty.dokodocs.core.l10n.LocalAppStrings
 import com.bhrikuty.dokodocs.core.pdf.PdfGenerator
 import com.bhrikuty.dokodocs.data.model.Document
 import java.io.File
@@ -57,12 +59,15 @@ import java.io.File
 fun DocumentCard(
     document: Document,
     dateFormatter: DateFormatter,
+    folderName: String? = null,
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onMoveToFolder: () -> Unit = {},
     onDelete: () -> Unit,
     onShare: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val strings = LocalAppStrings.current
     var showMenu by remember { mutableStateOf(false) }
     var thumbnailBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
@@ -164,11 +169,28 @@ fun DocumentCard(
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
                         Text(
-                            text = "${document.pageCount} ${if (document.pageCount == 1) "Page" else "Pages"}",
+                            text = "${document.pageCount} ${strings.pagesUnit}",
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary
                         )
+                    }
+                    if (!folderName.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = folderName,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
@@ -211,7 +233,15 @@ fun DocumentCard(
                     onDismissRequest = { showMenu = false }
                 ) {
                     DropdownMenuItem(
-                        text = { Text("Share Document") },
+                        text = { Text(strings.moveToFolder) },
+                        leadingIcon = { Icon(Icons.Default.DriveFileMove, null, modifier = Modifier.size(18.dp)) },
+                        onClick = {
+                            showMenu = false
+                            onMoveToFolder()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(strings.share) },
                         leadingIcon = { Icon(Icons.Default.Share, null, modifier = Modifier.size(18.dp)) },
                         onClick = {
                             showMenu = false
@@ -219,7 +249,7 @@ fun DocumentCard(
                         }
                     )
                     DropdownMenuItem(
-                        text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                        text = { Text(strings.delete, color = MaterialTheme.colorScheme.error) },
                         leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) },
                         onClick = {
                             showMenu = false

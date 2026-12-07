@@ -41,6 +41,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bhrikuty.dokodocs.R
+import com.bhrikuty.dokodocs.core.l10n.LocalAppStrings
 import com.bhrikuty.dokodocs.theme.AppleBlue
 import com.bhrikuty.dokodocs.theme.AppleGreen
 import com.bhrikuty.dokodocs.theme.AppleOrange
@@ -225,6 +226,7 @@ fun OnboardingScreen(
             }
 
             // Primary Button
+            val strings = LocalAppStrings.current
             Button(
                 onClick = {
                     if (pagerState.currentPage < pages.size - 1) {
@@ -242,7 +244,7 @@ fun OnboardingScreen(
                 colors = ButtonDefaults.buttonColors(containerColor = PrimaryLight)
             ) {
                 Text(
-                    text = if (pagerState.currentPage == pages.size - 1) "Get Started" else "Next",
+                    text = if (pagerState.currentPage == pages.size - 1) strings.getStarted else strings.next,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = Color.White

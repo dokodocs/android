@@ -28,7 +28,9 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Draw
+import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
@@ -67,10 +69,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bhrikuty.dokodocs.core.calendar.DualCalendarPickerDialog
+import com.bhrikuty.dokodocs.core.l10n.LocalAppStrings
 import com.bhrikuty.dokodocs.core.pdf.PdfGenerator
 import com.bhrikuty.dokodocs.data.model.Document
 import com.bhrikuty.dokodocs.data.model.Page
 import com.bhrikuty.dokodocs.theme.PrimaryLight
+import com.bhrikuty.dokodocs.ui.components.MoveToFolderDialog
 import com.bhrikuty.dokodocs.ui.home.sharePdf
 import com.bhrikuty.dokodocs.viewmodel.MainViewModel
 import kotlinx.coroutines.Dispatchers
@@ -87,6 +91,9 @@ fun DocumentDetailScreen(
     onNavigateToSign: (Int) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val strings = LocalAppStrings.current
+    val folders by viewModel.folders.collectAsState()
+    val settings by viewModel.settings.collectAsState()
     var document by remember { mutableStateOf<Document?>(null) }
     var pages by remember { mutableStateOf<List<Page>>(emptyList()) }
     var pageThumbnails by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
@@ -94,6 +101,7 @@ fun DocumentDetailScreen(
 
     var showRenameDialog by remember { mutableStateOf(false) }
     var showDatePickerDialog by remember { mutableStateOf(false) }
+    var showMoveFolderDialog by remember { mutableStateOf(false) }
     var newTitle by remember { mutableStateOf("") }
     val dateFormatter = viewModel.getDateFormatter()
 
@@ -128,7 +136,7 @@ fun DocumentDetailScreen(
     if (showDatePickerDialog && document != null) {
         DualCalendarPickerDialog(
             initialDate = Date(document!!.createdAt),
-            defaultToBs = true,
+            defaultToBs = settings.calendar.equals("bs", ignoreCase = true),
             onDateSelected = { selectedDate ->
                 viewModel.updateDate(documentId, selectedDate)
                 document = document?.copy(createdAt = selectedDate.time, updatedAt = System.currentTimeMillis())
@@ -138,15 +146,28 @@ fun DocumentDetailScreen(
         )
     }
 
+    if (showMoveFolderDialog && document != null) {
+        MoveToFolderDialog(
+            folders = folders,
+            currentFolderId = document!!.folderId,
+            onSelectFolder = { folderId ->
+                viewModel.moveDocumentToFolder(documentId, folderId)
+                document = document?.copy(folderId = folderId)
+                showMoveFolderDialog = false
+            },
+            onDismiss = { showMoveFolderDialog = false }
+        )
+    }
+
     if (showRenameDialog && document != null) {
         AlertDialog(
             onDismissRequest = { showRenameDialog = false },
-            title = { Text("Rename Document") },
+            title = { Text(strings.renameDocument) },
             text = {
                 OutlinedTextField(
                     value = newTitle,
                     onValueChange = { newTitle = it },
-                    label = { Text("Title") },
+                    label = { Text(strings.newTitleHint) },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -162,12 +183,12 @@ fun DocumentDetailScreen(
                         }
                     }
                 ) {
-                    Text("Save")
+                    Text(strings.save)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showRenameDialog = false }) {
-                    Text("Cancel")
+                    Text(strings.cancel)
                 }
             }
         )
@@ -224,10 +245,11 @@ fun DocumentDetailScreen(
             }
         } else if (document == null) {
             Box(modifier = Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                Text("Document not found")
+                Text(strings.documentNotFound)
             }
         } else {
             val doc = document!!
+            val currentFolderName = folders.firstOrNull { it.id == doc.folderId }?.name ?: strings.noFolderRoot
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -249,7 +271,7 @@ fun DocumentDetailScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Date: ${dateFormatter.mediumWithTime(doc.createdAt)}",
+                                    text = dateFormatter.mediumWithTime(doc.createdAt),
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -269,7 +291,44 @@ fun DocumentDetailScreen(
                             ) {
                                 Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Change Date", fontSize = 12.sp)
+                                Text(strings.changeDate, fontSize = 12.sp)
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    Icons.Default.Folder,
+                                    contentDescription = null,
+                                    tint = PrimaryLight,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "${strings.folderLabel}: $currentFolderName",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { showMoveFolderDialog = true },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.height(32.dp)
+                            ) {
+                                Icon(Icons.Default.DriveFileMove, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(strings.moveToFolder, fontSize = 11.sp)
                             }
                         }
 
@@ -280,7 +339,7 @@ fun DocumentDetailScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "${doc.pageCount} Pages • ${(doc.sizeBytes / 1024).coerceAtLeast(1)} KB • PDF",
+                                text = "${doc.pageCount} ${strings.pagesUnit} • ${(doc.sizeBytes / 1024).coerceAtLeast(1)} KB • PDF",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.Medium

@@ -97,21 +97,36 @@ data class NepaliDate(
             return list.getOrElse(bsMonth - 1) { 30 }
         }
 
+        fun getFirstWeekdayOffset(bsYear: Int, bsMonth: Int): Int {
+            val firstDayGregorian = NepaliDate(bsYear, bsMonth, 1).toGregorianDate()
+            val cal = Calendar.getInstance().apply { time = firstDayGregorian }
+            return (cal.get(Calendar.DAY_OF_WEEK) - Calendar.SUNDAY + 7) % 7
+        }
+
+        fun getAdFirstWeekdayOffset(adYear: Int, adMonthZeroBased: Int): Int {
+            val cal = Calendar.getInstance().apply {
+                set(adYear, adMonthZeroBased, 1, 12, 0, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            return (cal.get(Calendar.DAY_OF_WEEK) - Calendar.SUNDAY + 7) % 7
+        }
+
         fun today(): NepaliDate = fromDate(Date())
 
         fun fromDate(date: Date): NepaliDate {
             val cal = Calendar.getInstance().apply { time = date }
-            val refCal = Calendar.getInstance().apply {
+            val utc = java.util.TimeZone.getTimeZone("UTC")
+            val refCal = Calendar.getInstance(utc).apply {
                 set(REF_AD_YEAR, REF_AD_MONTH, REF_AD_DAY, 0, 0, 0)
                 set(Calendar.MILLISECOND, 0)
             }
 
-            val targetCal = Calendar.getInstance().apply {
+            val targetCal = Calendar.getInstance(utc).apply {
                 set(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH), 0, 0, 0)
                 set(Calendar.MILLISECOND, 0)
             }
 
-            var diffDays = ((targetCal.timeInMillis - refCal.timeInMillis) / (1000 * 60 * 60 * 24)).toInt()
+            var diffDays = ((targetCal.timeInMillis - refCal.timeInMillis) / (1000L * 60L * 60L * 24L)).toInt()
 
             var bsYear = REF_BS_YEAR
             var bsMonth = 1

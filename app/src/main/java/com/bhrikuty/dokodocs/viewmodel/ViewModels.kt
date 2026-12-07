@@ -89,6 +89,104 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun createFolderAndOpenPicker(name: String, onCreated: (Long) -> Unit) {
+        viewModelScope.launch {
+            val id = folderRepo.createFolder(name)
+            onCreated(id)
+        }
+    }
+
+    fun deleteFolder(folder: com.bhrikuty.dokodocs.data.model.Folder) {
+        viewModelScope.launch {
+            if (_selectedFolderId.value == folder.id) {
+                _selectedFolderId.value = null
+            }
+            folderRepo.deleteFolder(folder)
+        }
+    }
+
+    fun moveDocumentToFolder(docId: Long, folderId: Long?) {
+        viewModelScope.launch {
+            documentRepo.moveToFolder(docId, folderId)
+        }
+    }
+
+    fun moveDocumentsToFolder(docIds: Collection<Long>, folderId: Long?) {
+        viewModelScope.launch {
+            for (docId in docIds) {
+                documentRepo.moveToFolder(docId, folderId)
+            }
+        }
+    }
+
+    fun mergeDocuments(docIds: List<Long>, outputTitle: String, onComplete: (Long?) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val renderedBitmaps = mutableListOf<Bitmap>()
+                for (docId in docIds) {
+                    val doc = documentRepo.getDocumentById(docId) ?: continue
+                    val pdfFile = java.io.File(doc.localPdfPath)
+                    if (!pdfFile.exists()) continue
+                    for (pageIdx in 0 until doc.pageCount.coerceAtLeast(1)) {
+                        com.bhrikuty.dokodocs.core.pdf.PdfGenerator.renderPdfPage(pdfFile, pageIdx, 1200)
+                            ?.let { renderedBitmaps.add(it) }
+                    }
+                }
+                if (renderedBitmaps.isEmpty()) {
+                    withContext(Dispatchers.Main) { onComplete(null) }
+                    return@launch
+                }
+                val newDocId = documentRepo.saveScanSession(
+                    title = outputTitle,
+                    pageBitmaps = renderedBitmaps,
+                    quads = List(renderedBitmaps.size) { null },
+                    filters = List(renderedBitmaps.size) { "original" }
+                )
+                withContext(Dispatchers.Main) { onComplete(newDocId) }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) { onComplete(null) }
+            }
+        }
+    }
+
+    fun splitDocument(docId: Long, oneBasedPages: List<Int>, outputTitle: String, onComplete: (Long?) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val doc = documentRepo.getDocumentById(docId)
+                if (doc == null) {
+                    withContext(Dispatchers.Main) { onComplete(null) }
+                    return@launch
+                }
+                val pdfFile = java.io.File(doc.localPdfPath)
+                if (!pdfFile.exists()) {
+                    withContext(Dispatchers.Main) { onComplete(null) }
+                    return@launch
+                }
+                val validIndices = oneBasedPages
+                    .map { it - 1 }
+                    .filter { it in 0 until doc.pageCount.coerceAtLeast(1) }
+                    .distinct()
+                val renderedBitmaps = validIndices.mapNotNull { idx ->
+                    com.bhrikuty.dokodocs.core.pdf.PdfGenerator.renderPdfPage(pdfFile, idx, 1200)
+                }
+                if (renderedBitmaps.isEmpty()) {
+                    withContext(Dispatchers.Main) { onComplete(null) }
+                    return@launch
+                }
+                val newDocId = documentRepo.saveScanSession(
+                    title = outputTitle,
+                    pageBitmaps = renderedBitmaps,
+                    quads = List(renderedBitmaps.size) { null },
+                    filters = List(renderedBitmaps.size) { "original" },
+                    folderId = doc.folderId
+                )
+                withContext(Dispatchers.Main) { onComplete(newDocId) }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) { onComplete(null) }
+            }
+        }
+    }
+
     fun updateTitle(docId: Long, newTitle: String) {
         viewModelScope.launch {
             documentRepo.updateDocumentTitle(docId, newTitle)
@@ -114,7 +212,8 @@ data class ScannedPageItem(
     var qualityReport: QualityReport? = null,
     var classification: ClassificationResult? = null,
     var redactions: List<RedactionRect> = emptyList(),
-    var sideLabel: String? = null // "Front" or "Back"
+    var sideLabel: String? = null, // "Front" or "Back"
+    var hasManualQuad: Boolean = false
 )
 
 class ScanViewModel(application: Application) : AndroidViewModel(application) {
@@ -123,6 +222,14 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _scannedPages = MutableStateFlow<List<ScannedPageItem>>(emptyList())
     val scannedPages: StateFlow<List<ScannedPageItem>> = _scannedPages.asStateFlow()
+
+    private val _currentReviewPageIndex = MutableStateFlow(0)
+    val currentReviewPageIndex: StateFlow<Int> = _currentReviewPageIndex.asStateFlow()
+
+    fun setCurrentReviewPageIndex(index: Int) {
+        val count = _scannedPages.value.size
+        _currentReviewPageIndex.value = if (count > 0) index.coerceIn(0, count - 1) else 0
+    }
 
     private val _selectedDocumentType = MutableStateFlow("auto")
     val selectedDocumentType = _selectedDocumentType.asStateFlow()
@@ -174,8 +281,14 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
             withContext(Dispatchers.Main) {
                 val current = _scannedPages.value.toMutableList()
                 if (pageIdx in current.indices) {
-                    current[pageIdx] = current[pageIdx].copy(
-                        quad = detectedQuad,
+                    val existing = current[pageIdx]
+                    val finalQuad = if (existing.hasManualQuad || quad != null) {
+                        existing.quad ?: detectedQuad
+                    } else {
+                        detectedQuad
+                    }
+                    current[pageIdx] = existing.copy(
+                        quad = finalQuad,
                         qualityReport = report,
                         classification = classification
                     )
@@ -188,7 +301,7 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
     fun updatePageQuad(index: Int, quad: DocumentQuad) {
         val list = _scannedPages.value.toMutableList()
         if (index in list.indices) {
-            list[index] = list[index].copy(quad = quad)
+            list[index] = list[index].copy(quad = quad, hasManualQuad = true)
             _scannedPages.value = list
 
             // Re-run quality check for new quad
@@ -272,6 +385,7 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
     fun clearSession() {
         _scannedPages.value = emptyList()
         _idScanStep.value = 0
+        _currentReviewPageIndex.value = 0
     }
 
     fun saveDocument(

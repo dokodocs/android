@@ -2,11 +2,14 @@ package com.bhrikuty.dokodocs.ui.scan
 
 import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
@@ -15,6 +18,11 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -87,6 +95,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.bhrikuty.dokodocs.core.image.DocumentDetector
 import com.bhrikuty.dokodocs.core.image.DocumentQuad
 import com.bhrikuty.dokodocs.core.image.ImageProcessor
+import com.bhrikuty.dokodocs.core.l10n.LocalAppStrings
 import com.bhrikuty.dokodocs.theme.AppleBlue
 import com.bhrikuty.dokodocs.theme.AppleGreen
 import com.bhrikuty.dokodocs.theme.AppleOrange
@@ -95,6 +104,7 @@ import com.bhrikuty.dokodocs.viewmodel.ScanViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
 
 data class DocTypeOption(val id: String, val label: String)
@@ -108,6 +118,7 @@ fun CameraScannerScreen(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val strings = LocalAppStrings.current
 
     val scannedPages by viewModel.scannedPages.collectAsState()
     val isFlashEnabled by viewModel.isFlashEnabled.collectAsState()
@@ -116,20 +127,35 @@ fun CameraScannerScreen(
     val idScanStep by viewModel.idScanStep.collectAsState()
     val selectedDocType by viewModel.selectedDocumentType.collectAsState()
 
-    var hasCameraPermission by remember { mutableStateOf(false) }
+    var hasCameraPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasCameraPermission = granted
     }
 
-    LaunchedEffect(Unit) {
-        permissionLauncher.launch(Manifest.permission.CAMERA)
+    LaunchedEffect(hasCameraPermission) {
+        if (!hasCameraPermission) {
+            permissionLauncher.launch(Manifest.permission.CAMERA)
+        }
     }
 
     val imageCapture = remember { ImageCapture.Builder().build() }
     val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
+    var boundCamera by remember { mutableStateOf<Camera?>(null) }
+
+    LaunchedEffect(boundCamera, isFlashEnabled) {
+        try {
+            boundCamera?.cameraControl?.enableTorch(isFlashEnabled)
+        } catch (_: Exception) {
+        }
+    }
 
     // Live real-time detected quad on the camera preview stream
     var liveDetectedQuad by remember { mutableStateOf<DocumentQuad?>(null) }
@@ -154,18 +180,20 @@ fun CameraScannerScreen(
     ) { uris: List<Uri> ->
         if (uris.isNotEmpty()) {
             CoroutineScope(Dispatchers.IO).launch {
-                for (uri in uris) {
-                    val bitmap = ImageProcessor.decodeBitmapFromUri(context, uri)
-                    if (bitmap != null) {
-                        viewModel.addCapturedPage(bitmap)
-                    }
+                val decodedBitmaps = uris.mapNotNull { uri ->
+                    ImageProcessor.decodeBitmapFromUri(context, uri)
                 }
-                if (!isBatchMode && uris.size == 1) {
-                    CoroutineScope(Dispatchers.Main).launch {
-                        onNavigateToCrop(scannedPages.size)
+                if (decodedBitmaps.isEmpty()) return@launch
+                withContext(Dispatchers.Main) {
+                    val firstAddedIndex = scannedPages.size
+                    for (bmp in decodedBitmaps) {
+                        viewModel.addCapturedPage(bmp)
                     }
-                } else {
-                    CoroutineScope(Dispatchers.Main).launch {
+                    if (!isBatchMode && decodedBitmaps.size == 1) {
+                        viewModel.setCurrentReviewPageIndex(firstAddedIndex)
+                        onNavigateToCrop(firstAddedIndex)
+                    } else {
+                        viewModel.setCurrentReviewPageIndex(firstAddedIndex)
                         onNavigateToReview()
                     }
                 }
@@ -203,17 +231,19 @@ fun CameraScannerScreen(
                         var lastAnalysisTime = 0L
                         imageAnalysis.setAnalyzer(analysisExecutor) { imageProxy ->
                             val currentTime = System.currentTimeMillis()
-                            if (currentTime - lastAnalysisTime >= 200) { // Throttle ~5 fps for low CPU usage
+                            if (currentTime - lastAnalysisTime >= 220) {
                                 lastAnalysisTime = currentTime
                                 try {
-                                    val bitmap = imageProxy.toBitmap()
+                                    val rotation = imageProxy.imageInfo.rotationDegrees
+                                    val rawBitmap = imageProxy.toBitmap()
+                                    val bitmap = rotateIfNeeded(rawBitmap, rotation)
                                     CoroutineScope(Dispatchers.Default).launch {
                                         val quad = DocumentDetector.detectDocument(bitmap)
                                         val normQuad = quad.scale(
                                             1f / bitmap.width,
                                             1f / bitmap.height
                                         )
-                                        CoroutineScope(Dispatchers.Main).launch {
+                                        withContext(Dispatchers.Main) {
                                             val current = liveDetectedQuad
                                             if (current != null) {
                                                 val alpha = 0.5f
@@ -239,7 +269,7 @@ fun CameraScannerScreen(
                                             } else {
                                                 liveDetectedQuad = normQuad
                                             }
-                                            isDocumentDetected = true
+                                            isDocumentDetected = quad.confidence != com.bhrikuty.dokodocs.core.image.DetectionConfidence.MANUAL
                                         }
                                     }
                                 } catch (e: Exception) {
@@ -258,6 +288,7 @@ fun CameraScannerScreen(
                                 imageAnalysis,
                                 imageCapture
                             )
+                            boundCamera = camera
                             camera.cameraControl.enableTorch(isFlashEnabled)
                         } catch (e: Exception) {
                             // Camera bind error
@@ -267,6 +298,37 @@ fun CameraScannerScreen(
                 },
                 modifier = Modifier.fillMaxSize()
             )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 28.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = strings.cameraPermissionRequired,
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Button(
+                        onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
+                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryLight),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(strings.grantPermission, color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = { galleryLauncher.launch("image/*") },
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(strings.importFromGallery, color = Color.White)
+                    }
+                }
+            }
         }
 
         // Live Document Boundary Canvas Overlay (CamScanner-Grade Green Contour)
@@ -343,7 +405,8 @@ fun CameraScannerScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 44.dp, start = 16.dp, end = 16.dp),
+                .statusBarsPadding()
+                .padding(top = 10.dp, start = 16.dp, end = 16.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -412,7 +475,8 @@ fun CameraScannerScreen(
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
                 .background(Color.Black.copy(alpha = 0.75f))
-                .padding(bottom = 28.dp, top = 12.dp),
+                .navigationBarsPadding()
+                .padding(bottom = 14.dp, top = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // Live Multi-Scan Thumbnail Strip (Displays all captured photos in real-time)
@@ -566,28 +630,34 @@ fun CameraScannerScreen(
                                 cameraExecutor,
                                 object : ImageCapture.OnImageCapturedCallback() {
                                     override fun onCaptureSuccess(imageProxy: ImageProxy) {
+                                        val rotation = imageProxy.imageInfo.rotationDegrees
                                         val buffer = imageProxy.planes[0].buffer
                                         val bytes = ByteArray(buffer.remaining())
                                         buffer.get(bytes)
-                                        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                                         imageProxy.close()
+
+                                        val bitmap = decodeDownsampledRotatedCapture(bytes, rotation, 2048)
 
                                         if (bitmap != null) {
                                             val unnormQuad = liveDetectedQuad?.scale(bitmap.width.toFloat(), bitmap.height.toFloat())
-                                            viewModel.addCapturedPage(bitmap, unnormQuad)
                                             CoroutineScope(Dispatchers.Main).launch {
+                                                viewModel.addCapturedPage(bitmap, unnormQuad)
                                                 isProcessingCapture = false
-                                                if (isIdBothSidesMode && scannedPages.size >= 2) {
+                                                if (isIdBothSidesMode && viewModel.scannedPages.value.size >= 2) {
                                                     onNavigateToReview()
                                                 }
                                             }
                                         } else {
-                                            isProcessingCapture = false
+                                            CoroutineScope(Dispatchers.Main).launch {
+                                                isProcessingCapture = false
+                                            }
                                         }
                                     }
 
                                     override fun onError(exception: ImageCaptureException) {
-                                        isProcessingCapture = false
+                                        CoroutineScope(Dispatchers.Main).launch {
+                                            isProcessingCapture = false
+                                        }
                                     }
                                 }
                             )
@@ -612,7 +682,10 @@ fun CameraScannerScreen(
                         }
                     ) {
                         IconButton(
-                            onClick = onNavigateToReview,
+                            onClick = {
+                                viewModel.setCurrentReviewPageIndex(0)
+                                onNavigateToReview()
+                            },
                             modifier = Modifier
                                 .size(52.dp)
                                 .clip(CircleShape)
@@ -632,4 +705,26 @@ fun CameraScannerScreen(
             }
         }
     }
+}
+
+private fun rotateIfNeeded(bitmap: Bitmap, rotationDegrees: Int): Bitmap {
+    if (rotationDegrees % 360 == 0) return bitmap
+    val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
+    return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+}
+
+private fun decodeDownsampledRotatedCapture(
+    bytes: ByteArray,
+    rotationDegrees: Int,
+    maxDim: Int
+): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    var sampleSize = 1
+    while (bounds.outWidth / sampleSize > maxDim * 2 || bounds.outHeight / sampleSize > maxDim * 2) {
+        sampleSize *= 2
+    }
+    val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+    val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
+    return rotateIfNeeded(decoded, rotationDegrees)
 }

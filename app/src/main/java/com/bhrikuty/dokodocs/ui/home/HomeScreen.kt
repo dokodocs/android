@@ -65,9 +65,11 @@ import androidx.core.content.FileProvider
 import com.bhrikuty.dokodocs.R
 import com.bhrikuty.dokodocs.core.calendar.DualCalendarPickerDialog
 import com.bhrikuty.dokodocs.core.calendar.NepaliDate
+import com.bhrikuty.dokodocs.core.l10n.LocalAppStrings
 import com.bhrikuty.dokodocs.data.model.Document
 import com.bhrikuty.dokodocs.theme.AppleBlue
 import com.bhrikuty.dokodocs.theme.PrimaryLight
+import com.bhrikuty.dokodocs.ui.components.MoveToFolderDialog
 import com.bhrikuty.dokodocs.viewmodel.MainViewModel
 import java.io.File
 import java.text.SimpleDateFormat
@@ -88,12 +90,15 @@ fun HomeScreen(
     val folders by viewModel.folders.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val selectedFolderId by viewModel.selectedFolderId.collectAsState()
+    val settings by viewModel.settings.collectAsState()
     val dateFormatter = viewModel.getDateFormatter()
+    val strings = LocalAppStrings.current
 
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var showDatePickerDialog by remember { mutableStateOf(false) }
     var selectedDateFilter by remember { mutableStateOf<Date?>(null) }
     var newFolderName by remember { mutableStateOf("") }
+    var docForFolderMove by remember { mutableStateOf<Document?>(null) }
 
     val todayNepaliDate = remember { NepaliDate.today() }
     val todayAdDate = remember { SimpleDateFormat("d MMM yyyy", Locale.ENGLISH).format(Date()) }
@@ -117,7 +122,7 @@ fun HomeScreen(
     if (showDatePickerDialog) {
         DualCalendarPickerDialog(
             initialDate = selectedDateFilter ?: Date(),
-            defaultToBs = true,
+            defaultToBs = settings.calendar.equals("bs", ignoreCase = true),
             onDateSelected = { date ->
                 selectedDateFilter = date
                 showDatePickerDialog = false
@@ -126,15 +131,28 @@ fun HomeScreen(
         )
     }
 
+    if (docForFolderMove != null) {
+        val targetDoc = docForFolderMove!!
+        MoveToFolderDialog(
+            folders = folders,
+            currentFolderId = targetDoc.folderId,
+            onSelectFolder = { folderId ->
+                viewModel.moveDocumentToFolder(targetDoc.id, folderId)
+                docForFolderMove = null
+            },
+            onDismiss = { docForFolderMove = null }
+        )
+    }
+
     if (showNewFolderDialog) {
         AlertDialog(
             onDismissRequest = { showNewFolderDialog = false },
-            title = { Text("New Folder", fontWeight = FontWeight.Bold) },
+            title = { Text(strings.newFolder, fontWeight = FontWeight.Bold) },
             text = {
                 OutlinedTextField(
                     value = newFolderName,
                     onValueChange = { newFolderName = it },
-                    label = { Text("Folder Name") },
+                    label = { Text(strings.folderNameHint) },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -144,19 +162,19 @@ fun HomeScreen(
                 Button(
                     onClick = {
                         if (newFolderName.isNotBlank()) {
-                            viewModel.createFolder(newFolderName)
+                            viewModel.createFolder(newFolderName.trim())
                             newFolderName = ""
                             showNewFolderDialog = false
                         }
                     },
                     shape = RoundedCornerShape(10.dp)
                 ) {
-                    Text("Create")
+                    Text(strings.create)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showNewFolderDialog = false }) {
-                    Text("Cancel")
+                    Text(strings.cancel)
                 }
             }
         )
@@ -193,13 +211,13 @@ fun HomeScreen(
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
                             Text(
-                                text = "DokoDocs",
+                                text = strings.appTitle,
                                 style = MaterialTheme.typography.headlineMedium.copy(fontSize = 24.sp),
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onBackground
                             )
                             Text(
-                                text = "Product of Bhrikuty",
+                                text = strings.appTagline,
                                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
                                 color = PrimaryLight,
                                 fontWeight = FontWeight.SemiBold
@@ -297,7 +315,7 @@ fun HomeScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { viewModel.setSearchQuery(it) },
-                    placeholder = { Text("Search documents...", fontSize = 14.sp, color = MaterialTheme.colorScheme.outline) },
+                    placeholder = { Text(strings.searchPlaceholder, fontSize = 14.sp, color = MaterialTheme.colorScheme.outline) },
                     leadingIcon = {
                         Icon(
                             Icons.Default.Search,
@@ -354,7 +372,7 @@ fun HomeScreen(
                         FilterChip(
                             selected = selectedFolderId == null,
                             onClick = { viewModel.setSelectedFolder(null) },
-                            label = { Text("All Documents", fontSize = 12.sp) },
+                            label = { Text(strings.allDocsChip, fontSize = 12.sp) },
                             shape = RoundedCornerShape(10.dp),
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
@@ -426,13 +444,13 @@ fun HomeScreen(
                     }
                     Spacer(modifier = Modifier.height(16.dp))
                     Text(
-                        text = if (searchQuery.isNotEmpty() || selectedDateFilter != null) "No matching documents" else "No Documents Yet",
+                        text = strings.noDocsTitle,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = if (selectedDateFilter != null) "No documents scanned on this date. Tap the date chip above to clear." else "Tap the camera button below to scan your first document or ID card.",
+                        text = strings.noDocsSubtitle,
                         style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
                         color = MaterialTheme.colorScheme.outline,
                         modifier = Modifier.padding(horizontal = 20.dp)
@@ -449,11 +467,14 @@ fun HomeScreen(
                 contentPadding = PaddingValues(top = 8.dp, bottom = 80.dp)
             ) {
                 items(filteredDocs, key = { it.id }) { document ->
+                    val folderName = folders.firstOrNull { it.id == document.folderId }?.name
                     DocumentCard(
                         document = document,
                         dateFormatter = dateFormatter,
+                        folderName = folderName,
                         onClick = { onNavigateToDocument(document.id) },
                         onToggleFavorite = { viewModel.toggleFavorite(document) },
+                        onMoveToFolder = { docForFolderMove = document },
                         onDelete = { viewModel.deleteDocument(document) },
                         onShare = {
                             sharePdf(context, document.localPdfPath, document.title)

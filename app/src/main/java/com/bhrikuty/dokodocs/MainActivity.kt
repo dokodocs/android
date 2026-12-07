@@ -3,11 +3,15 @@ package com.bhrikuty.dokodocs
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -31,6 +35,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
@@ -38,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -47,6 +53,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.bhrikuty.dokodocs.core.l10n.LocalAppStrings
+import com.bhrikuty.dokodocs.core.l10n.stringsForLanguage
 import com.bhrikuty.dokodocs.theme.DokoDocsTheme
 import com.bhrikuty.dokodocs.theme.PrimaryLight
 import com.bhrikuty.dokodocs.ui.editor.DocumentDetailScreen
@@ -81,6 +89,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         setContent {
             val settings by mainViewModel.settings.collectAsState()
             val isDark = when (settings.theme.lowercase()) {
@@ -88,12 +97,15 @@ class MainActivity : ComponentActivity() {
                 "light" -> false
                 else -> isSystemInDarkTheme()
             }
+            val appStrings = stringsForLanguage(settings.language)
 
             DokoDocsTheme(darkTheme = isDark) {
-                AppRootNavigation(
-                    mainViewModel = mainViewModel,
-                    scanViewModel = scanViewModel
-                )
+                CompositionLocalProvider(LocalAppStrings provides appStrings) {
+                    AppRootNavigation(
+                        mainViewModel = mainViewModel,
+                        scanViewModel = scanViewModel
+                    )
+                }
             }
         }
     }
@@ -108,12 +120,13 @@ fun AppRootNavigation(
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
     val coroutineScope = rememberCoroutineScope()
+    val strings = LocalAppStrings.current
 
     val bottomNavItems = listOf(
-        BottomNavItem(Screen.Home.route, "Home", Icons.Filled.Home, Icons.Outlined.Home),
-        BottomNavItem(Screen.Folders.route, "Folders", Icons.Filled.Folder, Icons.Outlined.Folder),
-        BottomNavItem(Screen.Tools.route, "Tools", Icons.Filled.Widgets, Icons.Outlined.Widgets),
-        BottomNavItem(Screen.Settings.route, "Settings", Icons.Filled.Settings, Icons.Outlined.Settings)
+        BottomNavItem(Screen.Home.route, strings.navHome, Icons.Filled.Home, Icons.Outlined.Home),
+        BottomNavItem(Screen.Folders.route, strings.navFolders, Icons.Filled.Folder, Icons.Outlined.Folder),
+        BottomNavItem(Screen.Tools.route, strings.navTools, Icons.Filled.Widgets, Icons.Outlined.Widgets),
+        BottomNavItem(Screen.Settings.route, strings.navSettings, Icons.Filled.Settings, Icons.Outlined.Settings)
     )
 
     val showBottomBar = currentRoute in listOf(
@@ -132,12 +145,17 @@ fun AppRootNavigation(
                     border = androidx.compose.foundation.BorderStroke(
                         0.5.dp,
                         MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-                    )
+                    ),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     NavigationBar(
                         containerColor = Color.Transparent,
                         tonalElevation = 0.dp,
-                        modifier = Modifier.height(68.dp)
+                        windowInsets = WindowInsets(0, 0, 0, 0),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .height(68.dp)
                     ) {
                         bottomNavItems.forEach { item ->
                             val isSelected = currentRoute == item.route
@@ -163,9 +181,12 @@ fun AppRootNavigation(
                                     Text(
                                         text = item.title,
                                         fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
                                     )
                                 },
+                                alwaysShowLabel = true,
                                 colors = NavigationBarItemDefaults.colors(
                                     selectedIconColor = PrimaryLight,
                                     selectedTextColor = PrimaryLight,
@@ -228,18 +249,28 @@ fun AppRootNavigation(
                     viewModel = mainViewModel,
                     onSelectFolder = { folderId ->
                         mainViewModel.setSelectedFolder(folderId)
-                        navController.navigate(Screen.Home.route)
+                        navController.navigate(Screen.Home.route) {
+                            popUpTo(navController.graph.findStartDestination().id) {
+                                saveState = true
+                            }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
                     }
                 )
             }
 
             composable(Screen.Tools.route) {
                 ToolsScreen(
+                    viewModel = mainViewModel,
                     onNavigateToSignatures = {
                         navController.navigate(Screen.SignaturesList.route)
                     },
                     onNavigateToQrScanner = {
                         navController.navigate(Screen.QrScanner.route)
+                    },
+                    onNavigateToDocument = { docId ->
+                        navController.navigate(Screen.DocumentDetail.createRoute(docId))
                     }
                 )
             }
@@ -268,7 +299,16 @@ fun AppRootNavigation(
                     pageIndex = pageIndex,
                     viewModel = scanViewModel,
                     onNavigateBack = { navController.popBackStack() },
-                    onNavigateToReview = { navController.navigate(Screen.ScanReview.route) }
+                    onNavigateToReview = {
+                        val cameFromReview = navController.previousBackStackEntry?.destination?.route == Screen.ScanReview.route
+                        if (cameFromReview) {
+                            navController.popBackStack()
+                        } else {
+                            navController.navigate(Screen.ScanReview.route) {
+                                launchSingleTop = true
+                            }
+                        }
+                    }
                 )
             }
 
